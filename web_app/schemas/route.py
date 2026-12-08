@@ -1,6 +1,6 @@
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, FiniteFloat, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, field_validator, model_validator
 
 from .common import CoordinateSystem, Coordinates, NonBlank
 
@@ -12,6 +12,13 @@ class RouteQuery(BaseModel):
     destination: Coordinates
     mode: TravelMode = "walking"
     city: NonBlank = Field(default="深圳", max_length=40)
+
+    @field_validator("origin", "destination", mode="before")
+    @classmethod
+    def numeric_coordinates(cls, value):
+        if isinstance(value, dict) and any(isinstance(value.get(field), bool) for field in ("latitude", "longitude")):
+            raise ValueError("经纬度必须是数字")
+        return value
 
 
 class RouteStep(BaseModel):
@@ -26,6 +33,7 @@ class RouteOption(BaseModel):
     steps: list[RouteStep] = Field(min_length=1)
     geometry: list[Coordinates] = Field(min_length=2)
     coordinate_system: CoordinateSystem
+    cost_cny: FiniteFloat | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def check_geometry(self) -> Self:

@@ -46,6 +46,10 @@ def service_failure(name: str, module: str, exc: ServiceError) -> ToolResult:
         return error
     if exc.status == 504 or code in {"TIMEOUT", "AMAP_TIMEOUT"}:
         return failure(name, "UPSTREAM_TIMEOUT", "查询超时，请稍后重试")
+    if code == "UNSUPPORTED_TRANSPORT_MODE":
+        return failure(name, code, "路线服务目前仅支持步行和公交", unavailable=True)
+    if code == "NO_ROUTE":
+        return failure(name, code, "没有查到可用路线", unavailable=True)
     if code == "MISSING_AMAP_KEY" or exc.status == 501:
         return provider_unavailable(name, module)
     if exc.status == 422:

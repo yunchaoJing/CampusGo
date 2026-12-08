@@ -47,13 +47,17 @@
 
 ## 路线规划 `get_route`
 
-`POST /api/routes`。`origin`、`destination` 是坐标对象，`mode` 支持 `walking`、`transit`、`driving`，默认步行；`city` 默认深圳。
+`POST /api/routes`。`origin`、`destination` 是带坐标系的坐标对象。高德 provider 目前提供 `walking` 和 `transit`，默认步行；公交城市 `city` 默认深圳。请求 `driving` 时返回 501 `UNSUPPORTED_TRANSPORT_MODE`。WGS84 输入会在调用高德前转换一次；返回轨迹为 GCJ-02。
 
 ```json
 {"origin":{"latitude":22.532641,"longitude":113.936577,"coordinate_system":"GCJ-02"},"destination":{"latitude":22.5141,"longitude":113.9425,"coordinate_system":"GCJ-02"},"mode":"transit","city":"深圳"}
 ```
 
 `data.mode` 对应出行方式，`routes` 是至少一个方案。每个方案含 `distance_m`（数值）、`duration_s`（整数）、`steps`（包含 `instruction` 字符串及各步骤距离、耗时）、`geometry`（至少两个坐标点，按行进顺序）和 `coordinate_system`。几何点与方案坐标系必须一致。
+
+当前 provider 返回高德首选方案。公交距离取所选公交或地铁与换乘步行的实际距离之和，`cost_cny` 是可空的高德人民币票价，保留小数。高德未提供足够的轨迹、步骤或路线指标时返回 502 `INVALID_PROVIDER_RESPONSE`，不以直线补齐。无路线返回 404 `NO_ROUTE`，缺 Key 返回 503 `MISSING_AMAP_KEY`，超时返回 504 `AMAP_TIMEOUT`，HTTP 或业务限流返回 429 `RATE_LIMITED`。 [高德路径规划文档](https://lbs.amap.com/api/webservice/guide/api/direction)
+
+V3 行程可为每站设置 `outbound_mode`，用于从该站到下一站。未指定时，只有 `preferences.allowed_modes` 恰好有一项才使用该方式。每段记录 `requested_mode` 和 `route_status`。查不到路线的路段保留起终点与失败码 `route_error_code`，仍可确认保存整份计划。
 
 ## 周边地点 `search_places`
 

@@ -1,7 +1,7 @@
 # 组员代码接入
 
 1. 在 `web_app/services/` 新建自己的实现文件，例如 `route_provider.py`。使用相应 `schemas/<模块>.py` 的 Query 类型接收参数，返回对应 Result 对象或结构匹配的字典。
-2. 在 `web_app/services/registry.py` 导入实际实现。例如成员 2 提交 `route_provider.get_route(query)` 后，将 `route = RouteService()` 改为 `route = RouteService(get_route, source="real")`。演示实现可用 `source="mock"` 显式接入，前端必须保留演示标记。依赖必填环境变量的适配器，应通过其 `capability` 属性报告配置不足，并用 503 拒绝调用。
+2. 在 `web_app/services/registry.py` 导入实际实现。路线已注册为 `RouteService(AmapRouteProvider())`，适配器复用成员 2 的 `route_planner.plan_route`。Web、Trip Plan Engine 与 Agent 工具 `route_planning` 都经同一服务调用。演示实现可用 `source="mock"` 显式接入，前端必须保留演示标记。路线缺 `AMAP_KEY` 时能力为 `unavailable`，Web 查询返回 503。 [高德开放平台「我的应用」](https://console.amap.com/dev/key/app)
 3. HTTP 路由已经注册。现有接口优先通过替换对应 Service 实例接入。新增接口时，在对应 `api/<模块>.py` 声明 Pydantic 请求、响应模型，然后确认其 Router 已由 `web_app/main.py` 注册。网页调用集中放在 `web_app/static/api-client.mjs`。
 4. 请求上游设置超时，按业务状态判断成功，再将坐标、距离及耗时标准化。按模块契约处理空结果，周边搜索的有效空结果为 HTTP 200 和空列表。供应商错误、超时、配额或配置问题用 `ServiceError` 携带适当的 HTTP 状态。日志和错误详情应避免记录凭据或完整请求地址。
 5. 通过 `GET /api/capabilities` 验证状态。状态从 Service 的实现和配置计算，添加实现后同步更新该模块的正向测试。配置就绪仅表示允许发起请求。

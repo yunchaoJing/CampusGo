@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Protocol
 from uuid import uuid4, uuid5
 
@@ -51,23 +52,29 @@ def apply_operations(snapshot, operations):
     return fields, stops
 
 
-def _resolve_leg(leg, origin, destination, modes, provider):
-    if provider is None or len(modes) != 1 or not origin.coordinates or not destination.coordinates:
+def _resolve_leg(leg, origin, destination, provider):
+    if provider is None or leg.requested_mode is None or not origin.coordinates or not destination.coordinates:
         return leg
     query = RouteQuery(
         origin=origin.coordinates.model_dump(),
         destination=destination.coordinates.model_dump(),
-        mode=modes[0],
+        mode=leg.requested_mode,
     )
     try:
         result = RouteResult.model_validate(provider(query))
-    except (ServiceError, ValidationError):
-        return leg.model_copy(update={"route_status": "unavailable"})
+    except ServiceError as exc:
+        return leg.model_copy(update={"route_status": "unavailable", "route_error_code": exc.error.code})
+    except ValidationError:
+        return leg.model_copy(update={"route_status": "unavailable", "route_error_code": "INVALID_PROVIDER_RESPONSE"})
     if result.mode != query.mode:
-        return leg.model_copy(update={"route_status": "unavailable"})
+        return leg.model_copy(update={"route_status": "unavailable", "route_error_code": "INVALID_PROVIDER_RESPONSE"})
+    route = result.routes[0]
+    if origin.departure_at and destination.arrival_at:
+        if destination.arrival_at - origin.departure_at < timedelta(seconds=route.duration_s):
+            return leg.model_copy(update={"route_status": "unavailable", "route_error_code": "INSUFFICIENT_TRAVEL_TIME"})
     return TripLeg(
         id=leg.id, from_stop_id=origin.id, to_stop_id=destination.id,
-        route_status="available", transport_mode=result.mode, route=result.routes[0],
+        route_status="available", requested_mode=leg.requested_mode, transport_mode=result.mode, route=route,
     )
 
 
@@ -86,28 +93,32 @@ def build_snapshot(fields, stops, provider: RouteProvider | None, base=None):
     old_legs = {(leg.from_stop_id, leg.to_stop_id): leg for leg in base.legs} if base else {}
     old_stops = {stop.id: _route_input(stop) for stop in base.stops} if base else {}
     pairs = list(zip(stops, stops[1:]))
+    modes = draft.preferences.allowed_modes
+    default_mode = modes[0] if len(modes) == 1 else None
     legs = []
     for origin, destination in pairs:
         old = old_legs.get((origin.id, destination.id))
         legs.append(TripLeg(id=old.id if old else uuid4(), from_stop_id=origin.id,
-                            to_stop_id=destination.id, route_status="pending"))
+                            to_stop_id=destination.id, route_status="pending",
+                            requested_mode=origin.outbound_mode or default_mode))
     snapshot = TripSnapshot(**draft.model_dump(exclude={"stops"}), stops=stops, legs=legs, alerts=[])
-    modes = draft.preferences.allowed_modes
     reuse = (base is not None and modes == base.preferences.allowed_modes
              and draft.start_at == base.start_at and draft.end_at == base.end_at
              and draft.travel_date == base.travel_date)
     for index, (origin, destination) in enumerate(pairs):
         old = old_legs.get((origin.id, destination.id))
         if (old and old.route_status == "available" and reuse
+                and old.transport_mode == legs[index].requested_mode
                 and old_stops.get(origin.id) == _route_input(origin)
                 and old_stops.get(destination.id) == _route_input(destination)):
-            legs[index] = old
+            legs[index] = old.model_copy(update={"requested_mode": legs[index].requested_mode})
         else:
-            legs[index] = _resolve_leg(legs[index], origin, destination, modes, provider)
+            legs[index] = _resolve_leg(legs[index], origin, destination, provider)
     descriptions = {"pending": "路线信息待补充", "unavailable": "暂未取得路线信息"}
     alerts = [
-        TripAlert(id=uuid5(leg.id, "route-data-gap"), leg_id=leg.id, alert_type="data_gap",
-                  severity="info", description=descriptions[leg.route_status])
+        TripAlert(id=uuid5(leg.id, "route-data-gap"), leg_id=leg.id, alert_type="data_gap", severity="info",
+                  description="预估路线耗时超过已安排的段间时间" if leg.route_error_code == "INSUFFICIENT_TRAVEL_TIME"
+                  else descriptions[leg.route_status])
         for leg in legs if leg.route_status != "available"
     ]
     return TripSnapshot.model_validate({**snapshot.model_dump(), "legs": legs, "alerts": alerts})

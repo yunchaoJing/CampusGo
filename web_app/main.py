@@ -49,11 +49,13 @@ def home(): return FileResponse(ROOT / "static" / "index.html")
 @app.get("/api/health")
 def health():
     nearby_ready = registry.nearby.capability == "ready"
+    route_ready = registry.route.capability == "ready"
     return {
         "success": True,
         "service": "CampusGo Web API",
-        "real_tools": ["search_location", "get_weather"] + (["search_places"] if nearby_ready else []),
-        "unavailable_tools": ["route_planning"] + ([] if nearby_ready else ["nearby_search"]),
+        "real_tools": ["search_location", "get_weather"] + (["search_places"] if nearby_ready else [])
+        + (["route_planning"] if route_ready else []),
+        "unavailable_tools": ([] if route_ready else ["route_planning"]) + ([] if nearby_ready else ["nearby_search"]),
     }
 
 @app.get("/api/capabilities", response_model=dict[Module, Capability])
