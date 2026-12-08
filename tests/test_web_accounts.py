@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,56 @@ from web_app.main import app
 
 
 class AccountFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_logout_revokes_only_the_selected_session(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(storage, "DB_PATH", Path(directory) / "sessions.sqlite"))
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        cookie_client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver",
+        ))
+        bearer_client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver",
+        ))
+        path = "/api/v3/trips"
+        self.assertEqual((await bearer_client.get(path)).status_code, 401)
+        password = "test-password"
+        storage.register("session-owner", password)
+        storage.register("another-user", password)
+        login = await cookie_client.post(
+            "/api/auth/login", json={"username": "session-owner", "password": password},
+        )
+        self.assertEqual(login.status_code, 200)
+        cookie = login.json()["token"]
+        self.assertEqual((await cookie_client.get(path)).status_code, 200)
+        token = storage.login("session-owner", password)
+        bearer = {"Authorization": f"Bearer {token}"}
+        self.assertEqual((await bearer_client.get(path, headers=bearer)).status_code, 200)
+        self.assertEqual((await bearer_client.post("/api/auth/logout", headers=bearer)).status_code, 200)
+        self.assertEqual((await bearer_client.get(path, headers=bearer)).status_code, 401)
+        self.assertEqual((await bearer_client.post("/api/auth/logout", headers=bearer)).status_code, 200)
+        separate = storage.login("session-owner", password)
+        self.assertEqual((await cookie_client.post(
+            "/api/auth/logout", headers={"Authorization": f"Bearer {separate}"},
+        )).status_code, 200)
+        self.assertIsNone(storage.user_for_token(separate))
+        self.assertEqual((await cookie_client.get(path)).status_code, 200)
+        other = storage.login("another-user", password)
+        self.assertEqual((await cookie_client.post("/api/auth/logout")).status_code, 200)
+        self.assertEqual((await bearer_client.get(
+            path, headers={"Cookie": f"campusgo_session={cookie}"},
+        )).status_code, 401)
+        self.assertEqual((await bearer_client.get(
+            path, headers={"Authorization": f"Bearer {other}"},
+        )).status_code, 200)
+        expired = storage.login("session-owner", password)
+        with storage.connection() as db:
+            past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+            db.execute("UPDATE sessions SET expires_at = ? WHERE token = ?", (past, expired))
+        for value in (expired, "unused-test-token"):
+            headers = {"Authorization": f"Bearer {value}"}
+            self.assertEqual((await bearer_client.post("/api/auth/logout", headers=headers)).status_code, 200)
+            self.assertEqual((await bearer_client.get(path, headers=headers)).status_code, 401)
+
     async def test_registration_login_and_plan_isolation(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(storage, "DB_PATH", Path(directory) / "test.sqlite"):

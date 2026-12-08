@@ -12,6 +12,7 @@ from web_app import storage
 from web_app.api import trips
 from web_app.main import app
 from web_app.schemas.route import RouteResult
+from web_app.schemas.trips import TripFailure
 from web_app.services.trip_engine import TripPlanEngine
 from web_app.services.trip_repository import TripRepository, init_trip_storage, transaction
 
@@ -85,6 +86,22 @@ class TripEngineTests(unittest.IsolatedAsyncioTestCase):
             "base_revision_no": trip["current_revision"],
             "operations": [{"op": "replace_stop", "stop_id": trip["stops"][1]["id"], "stop": {"name": name}}],
         }), 201)
+
+    async def test_openapi_matches_runtime_trip_validation_errors(self):
+        openapi = (await self.client.get("/openapi.json")).json()
+        documented = openapi["components"]["schemas"]["TripFailure"]
+        for path, methods in openapi["paths"].items():
+            if path.startswith("/api/v3/"):
+                for method, operation in methods.items():
+                    with self.subTest(path=path, method=method):
+                        actual_schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+                        self.assertEqual(actual_schema, {"$ref": "#/components/schemas/TripFailure"})
+        for response in (await self.post(TRIPS, {}), await self.get(f"{TRIPS}/invalid-id")):
+            self.error(response, 422, "INVALID_INPUT")
+            body = response.json()
+            self.assertEqual(set(body), set(documented["required"]))
+            self.assertEqual(TripFailure.model_validate(body).model_dump(mode="json"), body)
+            self.assertTrue(body["error"]["details"]["fields"])
 
     async def test_pending_two_stop_draft_and_confirmation(self):
         proposal = await self.draft()

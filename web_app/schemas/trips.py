@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, model_validator
 
+from .common import ToolError
 from .route import RouteOption, TravelMode
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -24,6 +25,18 @@ Instant = Annotated[AwareDatetime, AfterValidator(to_utc)]
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class TripResponseMeta(Model):
+    api_version: Literal["3"]
+    request_id: UUID
+
+
+class TripFailure(Model):
+    success: Literal[False]
+    data: None
+    error: ToolError
+    meta: TripResponseMeta
 
 
 class Point(Model):

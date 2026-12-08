@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute
 
 from .. import storage
 from ..auth import session_token
-from ..schemas.trips import ConfirmInput, EditInput, RestoreInput, TripDraftInput
+from ..schemas.trips import ConfirmInput, EditInput, RestoreInput, TripDraftInput, TripFailure
 from ..services import registry
 from ..services.base import ServiceError
 from ..services.trip_engine import TripPlanEngine
@@ -26,11 +26,11 @@ def response(request, data=None, *, status=200, error=None, location=None):
     headers = {"Cache-Control": "no-store"}
     if location:
         headers["Location"] = location
-    return JSONResponse(
-        status_code=status, headers=headers,
-        content={"success": error is None, "data": data, "error": error,
-                 "meta": {"api_version": "3", "request_id": request.state.trip_request_id}},
-    )
+    payload = {"success": error is None, "data": data, "error": error,
+               "meta": {"api_version": "3", "request_id": request.state.trip_request_id}}
+    if error is not None:
+        payload = TripFailure.model_validate(payload).model_dump(mode="json")
+    return JSONResponse(status_code=status, headers=headers, content=payload)
 
 
 class TripRoute(APIRoute):
@@ -60,7 +60,10 @@ class TripRoute(APIRoute):
         return handle
 
 
-router = APIRouter(prefix=PREFIX, tags=["trips-v3"], route_class=TripRoute)
+router = APIRouter(
+    prefix=PREFIX, tags=["trips-v3"], route_class=TripRoute,
+    responses={status: {"model": TripFailure} for status in (401, 403, 404, 409, 410, 422, 500, 503)},
+)
 
 
 def _actor(request: Request, authorization: Annotated[str | None, Header()] = None):

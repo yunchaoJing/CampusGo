@@ -90,9 +90,11 @@ def account(request: Request, authorization: str | None = Header(None)):
 
 
 @app.post("/api/auth/logout")
-def sign_out(request: Request, response: Response):
-    storage.logout(request.cookies.get("campusgo_session"))
-    response.delete_cookie("campusgo_session")
+def sign_out(request: Request, response: Response, authorization: str | None = Header(None)):
+    token = session_token(request, authorization)
+    storage.logout(token)
+    if not authorization or token == request.cookies.get("campusgo_session"):
+        response.delete_cookie("campusgo_session")
     return {"success": True}
 
 @app.post("/api/plans")

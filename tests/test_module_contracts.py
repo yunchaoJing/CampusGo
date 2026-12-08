@@ -1,12 +1,15 @@
 import json
+import logging
 import os
 import re
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.parse import quote_plus
 
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
+from requests import ConnectionError
 
 from web_app.main import app
 from web_app.schemas.agent import AgentQuery
@@ -185,6 +188,61 @@ class ModuleApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.json()["data"]["units"], forecast["units"])
             self.assertEqual(result.json()["data"]["weather"], forecast["weather"])
             tool.assert_called_with(**body)
+
+    async def test_location_upstream_errors_and_logs_exclude_credentials(self):
+        _, _, body = ROUTES["location"]
+        secret = "fixture-only-key/+"
+        raw = f"private upstream diagnostic key={secret}"
+        logger = logging.getLogger("urllib3.connectionpool")
+        upstream = Mock(status_code=200, ok=True, headers={})
+        upstream.json.return_value = {"status": "0", "info": raw, "infocode": secret}
+
+        def mock_request(url, *, params, timeout):
+            logger.debug("GET %s?key=%s", url, quote_plus(params["key"]))
+            logger.debug("simulated location response")
+            return upstream
+
+        with patch.dict(os.environ, AMAP_KEY=secret), patch("weather_mcp.get_http_session") as session:
+            session.return_value.get.side_effect = mock_request
+            with self.assertLogs(logger, level="DEBUG") as logs:
+                for path, status in (("/api/location", 502), ("/api/location/search", 200)):
+                    response = await self.client.post(path, json=body)
+                    self.assertEqual(response.status_code, status)
+                    self.assertNotIn(secret, response.text)
+                    self.assertNotIn(raw, response.text)
+                    self.assertNotIn("infocode", response.text)
+                    self.assertIn("AMAP_API_ERROR", response.text)
+            self.assertEqual(logs.output, ["DEBUG:urllib3.connectionpool:simulated location response"] * 2)
+
+            session.return_value.get.side_effect = ConnectionError(raw)
+            for path in ("/api/location", "/api/location/search"):
+                response = await self.client.post(path, json=body)
+                self.assertNotIn(secret, response.text)
+                self.assertIn("AMAP_NETWORK_ERROR", response.text)
+
+    async def test_location_rate_limit_metadata_remains_available(self):
+        _, _, body = ROUTES["location"]
+        secret = "fixture-only-key"
+        quota = Mock(status_code=200, ok=True, headers={"Retry-After": "35"})
+        quota.json.return_value = {"status": "0", "infocode": "10045", "info": secret}
+        limited = Mock(status_code=429, ok=False, headers={"Retry-After": "17"})
+        cases = (
+            (quota, "AMAP_API_ERROR", {"infocode": "10045", "retry_after_seconds": 35}),
+            (limited, "AMAP_RATE_LIMITED", {"retry_after_seconds": 17}),
+        )
+        with patch.dict(os.environ, AMAP_KEY=secret), patch("weather_mcp.get_http_session") as session:
+            for upstream, code, details in cases:
+                session.return_value.get.return_value = upstream
+                response = await self.client.post("/api/location", json=body)
+                self.assertEqual(response.status_code, 429)
+                error = response.json()["error"]
+                self.assertEqual((error["code"], error["details"]), (code, details))
+                legacy = await self.client.post("/api/location/search", json=body)
+                self.assertEqual(legacy.status_code, 200)
+                self.assertEqual(legacy.json()["error_code"], code)
+                for field, value in details.items():
+                    self.assertEqual(legacy.json()[field], value)
+                self.assertNotIn(secret, response.text + legacy.text)
 
     async def test_openapi_publishes_new_routes_and_error_schemas(self):
         schema = (await self.client.get("/openapi.json")).json()

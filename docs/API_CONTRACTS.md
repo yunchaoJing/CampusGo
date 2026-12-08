@@ -1,6 +1,6 @@
 # CampusGo V2.4 接口契约
 
-在本地启动后，可到 [Swagger UI](http://127.0.0.1:8000/docs) 查看完整、带类型的请求与响应 Schema。下列 JSON 是接口调用示例。日期替换为实际出行日期。坐标统一使用 `latitude`、`longitude`（十进制度）及 `coordinate_system`（`GCJ-02` 或 `WGS84`）。距离字段以 `_m` 结尾，耗时字段以 `_s` 结尾。
+在本地启动后，可到 [Swagger UI](http://127.0.0.1:8000/docs) 查看模块接口的请求与响应定义。V3 行程接口的运行时响应和调用示例见 [V3 行程引擎](CAMPUSGO_V3_PHASE1.md)。下列 JSON 是模块接口调用示例。日期替换为实际出行日期。坐标统一使用 `latitude`、`longitude`（十进制度）及 `coordinate_system`（`GCJ-02` 或 `WGS84`）。距离字段以 `_m` 结尾，耗时字段以 `_s` 结尾。
 
 ## 公共响应
 
@@ -21,7 +21,11 @@
 }
 ```
 
-校验失败返回 422。地点文本搜索无结果返回 404 `NO_RESULTS`，有效周边搜索无结果返回 HTTP 200 和空数组。上游业务错误通常返回 502；未配置高德 Web 服务 Key 返回 503；超时可返回 504；限流或高德 10045 返回 429。高德 HTTP 200 配合业务 `status=0`、`infocode=10045` 仍是额度或服务错误，`error.details.infocode` 保留上游码。现有 `POST /api/location/search`、`POST /api/weather` 继续返回原始工具结构。注册、登录、计划 API 延用既有格式。
+校验失败返回 422。地点文本搜索无结果返回 404 `NO_RESULTS`，有效周边搜索无结果返回 HTTP 200 和空数组。上游业务错误通常返回 502；未配置高德 Web 服务 Key 返回 503；超时可返回 504；限流或高德 10045 返回 429。高德 HTTP 200 配合业务 `status=0`、`infocode=10045` 仍是额度或服务错误。
+
+两个地点搜索接口的错误文案由服务端定义，返回已验证的错误码及适用的 `retry_after_seconds`。旧 `POST /api/location/search` 维持 HTTP 200 和工具格式的业务错误；新 `POST /api/location` 将上游错误码与等待秒数放入 `error.details`。`POST /api/weather` 继续返回原始工具结构。
+
+`POST /api/auth/logout` 撤销本次请求使用的 SQLite 会话。提供 Authorization 时使用 Bearer，否则使用 Cookie。重复退出仍返回 HTTP 200。V3 行程接口的 OpenAPI 错误响应与实际返回都包含 `success`、`data`、`error` 和 `meta`。
 
 `GET /api/capabilities` 返回模块名到状态的直接映射。`ready` 表示真实实现已配置，`mock` 表示已接入演示实现，`unavailable` 表示实现存在但缺少当前配置，`not_implemented` 表示尚无执行实现。状态是配置快照，真实请求仍可能遇到配额、网络或上游故障。
 
@@ -75,6 +79,8 @@ V3 行程可为每站设置 `outbound_mode`，用于从该站到下一站。未�
 
 ## 出行建议 `recommend_outing`
 
+该模块为预留契约。有效请求当前返回 HTTP 501 `SERVICE_UNAVAILABLE`。
+
 `POST /api/recommendations`。`purpose` 为最长 200 字符的非空文本，`weather` 与 `route` 至少提供其一。每份证据为 `{"source":"real|mock","data":{...}}`，其中 `data` 来自相应成功响应，`source` 沿用它的 `meta.source`。此模块消费已有数据。
 
 ```json
@@ -95,6 +101,8 @@ V3 行程可为每站设置 `outbound_mode`，用于从该站到下一站。未�
 上述天气是标记为 `mock` 的协议测试样例。`data.suitability` 为 `suitable`、`caution`、`avoid` 或 `unknown`。另有 `risks`、`suggestions`、`precautions` 三个字符串数组，及可空的 `selected_route_index`（从 0 开始）。
 
 ## Agent `process_user_request`
+
+该模块为预留契约。有效请求当前返回 HTTP 501 `SERVICE_UNAVAILABLE`。V3 已提供 Python 工具注册与执行能力，GLM 对话尚未集成。
 
 `POST /api/agent`。`message` 为最长 2000 字符的非空文本；`history` 最多 20 项，以 `{"role":"user|assistant","content":"..."}` 表示。`confirmed_origin` 和 `confirmed_destination` 可选，格式为包含 `source` 与候选 `data` 的证据对象，仅在用户已明确确认时发送。
 

@@ -1290,11 +1290,15 @@ def search_location(
         )
 
     if data.get("status") != "1":
+        retry = {}
+        if str(data.get("infocode")) == "10045" and response.headers.get("Retry-After"):
+            retry["retry_after_seconds"] = get_retry_after(response)
         return make_error(
             data.get("info", "地点搜索失败"),
             "AMAP_API_ERROR",
             infocode=data.get("infocode"),
-            amap_status=data.get("status")
+            amap_status=data.get("status"),
+            **retry
         )
 
     pois = data.get("pois", [])

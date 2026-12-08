@@ -1,4 +1,4 @@
-# CampusGo V2.4
+# CampusGo V3 基线
 
 面向深圳大学学生的校园智能出行 Web MVP。项目保留原有 WorkBuddy/MCP 入口，并新增独立 Web API 与网页入口；两者复用同一套地点搜索和天气查询工具。
 
@@ -10,10 +10,13 @@
 | 逐小时天气、缓存与限流处理 | 已实现 | Open-Meteo |
 | 目的地确认、出行天气概览 | 已实现 | FastAPI 调用原 MCP 工具 |
 | 语音转文字 | 已实现（浏览器支持时） | Web Speech API |
-| 注册、登录、计划保存 | 已实现（本地开发） | SQLite |
+| 注册、登录、单目的地计划保存与删除 | 网页已实现 | SQLite |
 | 目的地周边搜索 | 已接入 | 成员 3 的高德周边 MCP 工具（需要 `AMAP_KEY`） |
-| 路线 API 与 V3 行程路段 | 已接入 | 高德步行、公交（需要 `AMAP_KEY`） |
-| 地图、驾车路线、Agent 对话、动态调整与主动提醒 | 待接入 | 尚未开放 |
+| 多地点行程草案、确认保存、手动修改和历史恢复 | V3 API 已实现 | SQLite；修改或恢复经确认后生成新版本 |
+| Agent 工具注册与执行 | Python 调用已实现 | 复用地点、天气、周边和步行、公交路线服务 |
+| 路线 API 与 V3 行程路段 | 已接入 | 高德步行、公交（需要 `AMAP_KEY`），驾车暂不可用 |
+| 风险评估与 Agent 对话 | 接口预留 | 风险评估尚未实现，GLM 对话尚未集成 |
+| 地图可视化、自动天气监控、自动行程调整与主动提醒 | 待实现 | 尚未开放 |
 | WorkBuddy 专家 | 原有入口保留 | 运行 `weather_mcp.py` |
 
 ## 项目结构
@@ -70,8 +73,11 @@ $env:AMAP_KEY="你的高德 Web 服务 Key"
 - `POST /api/weather`
 - `POST /api/nearby`：由原 MCP 工具查询高德周边 POI，正常无结果返回空列表。
 - `POST /api/auth/register` / `POST /api/auth/login`
+- `POST /api/auth/logout` 撤销本次使用的服务端会话，支持 Cookie 和 Bearer。
 - `GET|POST /api/plans`
 - `DELETE /api/plans/{plan_id}`：仅允许删除自己的计划。未登录返回 401，删除他人的计划返回 403，记录不存在返回 404。
+
+网页的「我的计划」继续使用单目的地计划接口。多地点计划通过 `/api/v3/trips` 和 `/api/v3/plan-proposals` 操作，请求与响应示例见 [V3 行程引擎](docs/CAMPUSGO_V3_PHASE1.md)。
 
 天气查询仅在用户确认候选后发起；高德 10045 等业务失败会如实返回，不会被包装成“无地点结果”。
 
