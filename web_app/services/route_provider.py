@@ -6,7 +6,7 @@ from route_planner import RouteError, plan_route
 from weather_mcp import wgs84_to_gcj02
 
 from ..schemas.common import Coordinates
-from ..schemas.route import RouteOption, RouteQuery, RouteResult, RouteStep
+from ..schemas.route import RouteOption, RouteQuery, RouteResult, RouteStep, TransitStep
 from .base import ServiceError
 
 _ERROR_STATUS = {
@@ -47,24 +47,32 @@ def _transit_steps(segments):
         walking = segment["walking"]
         if walking and (walking["distance_m"] != 0 or walking["duration_s"] != 0 or walking["steps"]):
             # Amap gives geometry for the detailed walking steps of a transfer.
-            yield walking["instruction"] or "步行换乘", walking, [part["polyline"] for part in walking["steps"]]
+            yield walking["instruction"] or "步行换乘", walking, [part["polyline"] for part in walking["steps"]], None
         if segment["buslines"]:
             line = segment["buslines"][0]
-            yield line["name"], line, [line["polyline"]]
+            details = {
+                field: value.strip()
+                for field, value in {
+                    "line_type": line.get("type"),
+                    "departure_stop": line.get("departure_stop"),
+                    "arrival_stop": line.get("arrival_stop"),
+                }.items() if isinstance(value, str) and value.strip()
+            }
+            yield line["name"], line, [line["polyline"]], TransitStep(**details) if details else None
 
 
 def _route_option(result: dict, mode: str) -> RouteOption:
     geometry: list[Coordinates] = []
     steps: list[RouteStep] = []
     sections = (
-        ((step["instruction"], step, [step["polyline"]]) for step in result["steps"])
+        ((step["instruction"], step, [step["polyline"]], None) for step in result["steps"])
         if mode == "walking" else _transit_steps(result["segments"])
     )
-    for instruction, section, polylines in sections:
+    for instruction, section, polylines, transit in sections:
         if not polylines:
             raise ValueError("Missing route geometry for step")
         steps.append(RouteStep(instruction=instruction, distance_m=section["distance_m"],
-                               duration_s=section["duration_s"]))
+                               duration_s=section["duration_s"], transit=transit))
         for polyline in polylines:
             _extend_geometry(geometry, polyline)
     return RouteOption(distance_m=result["distance_m"], duration_s=result["duration_s"], steps=steps,

@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CampusGo · 校园出行</title>
-  <link rel="stylesheet" href="/static/style.css?v=2.4">
+  <link rel="stylesheet" href="/static/style.css?v=3.2.2">
   <link rel="icon" href="data:,">
-  <script type="module" src="/static/app.js?v=2.4"></script>
+  <script type="module" src="/static/app.js?v=3.2.2"></script>
 </head>
 <body>
   <header class="top">
     <div class="shell bar">
       <a class="brand" href="/"><span aria-hidden="true">CG</span> CampusGo</a>
-      <nav aria-label="页面导航"><a href="#workspace">出行查询</a><a href="#saved">我的计划</a></nav>
+      <nav aria-label="页面导航"><a href="#workspace">出行查询</a><a href="#routes">路线规划</a><a href="#saved">我的计划</a></nav>
       <div class="account"><span id="accountName" aria-live="polite">游客</span><button id="login" class="outline">登录 / 注册</button><button id="logout" class="outline" hidden>退出</button></div>
     </div>
   </header>
@@ -87,6 +87,43 @@
         <p id="nearbyStatus" class="muted" role="status"></p>
         <ul id="nearbyResults" class="plans"></ul>
       </section>
+      <section id="routes" class="panel" aria-labelledby="routesTitle">
+        <h2 id="routesTitle">路线规划</h2>
+        <p class="muted">选择深圳的起点和终点，可添加途经点并为每段选择步行或公交。</p>
+        <form id="routeForm">
+          <fieldset id="routeFields" class="route-fields">
+            <div id="routeStops"></div>
+            <label class="route-date">出行日期<input id="routeDate" type="date"></label>
+            <div class="route-actions">
+              <button id="addRouteStop" class="outline" type="button">添加途经点</button>
+              <button id="findRoutes" type="submit">查询路线</button>
+              <button id="previewRoutes" class="outline" type="button">预览行程草案</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="routeStatus" role="status"></p>
+        <div id="routeResults"></div>
+        <div id="routePreview" hidden>
+          <h3>行程草案</h3>
+          <p id="routePreviewNote" class="muted"></p>
+          <div id="routePreviewResults"></div>
+          <button id="confirmRoutes" type="button">确认并保存行程</button>
+        </div>
+        <template id="routeStopTemplate">
+          <div class="route-stop">
+            <div class="route-stop-controls">
+              <label><span data-stop-label></span><input data-keyword maxlength="100" placeholder="输入地点名称"></label>
+              <button data-search class="outline" type="button">找地点</button>
+              <label data-mode-label>前往下一站
+                <select data-mode><option value="walking">步行</option><option value="transit">公交</option></select>
+              </label>
+              <button data-remove class="outline" type="button">移除</button>
+            </div>
+            <p data-stop-status class="muted" role="status"></p>
+            <div data-options class="candidates"></div>
+          </div>
+        </template>
+      </section>
     </div>
     <section id="saved" class="panel saved">
       <h2>我的计划</h2>
@@ -97,6 +134,12 @@
         <a class="plan-link" href="#workspace">去规划一次出行吧。</a>
       </div>
       <ul id="plans" class="plans"></ul>
+      <div id="savedTrips" class="saved-trips" hidden>
+        <h3>多地点行程</h3>
+        <p id="savedTripsStatus" class="muted" role="status"></p>
+        <div id="savedTripList"></div>
+        <button id="moreTrips" class="outline" type="button" hidden>加载更多行程</button>
+      </div>
     </section>
     <footer>地点来源为高德地图，天气来源为 Open-Meteo。<div id="capabilitiesStatus" role="status"></div></footer>
   </main>

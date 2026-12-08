@@ -35,6 +35,7 @@ TRANSIT = {"status": "1", "route": {"distance": "12345", "transits": [{
         }]},
         "bus": {"buslines": [{
             "name": "测试公交 101", "distance": "800", "duration": "300",
+            "type": "普通公交线路", "departure_stop": {"name": "校园站"}, "arrival_stop": {"name": "公园站"},
             "polyline": "113.931,22.531;113.94,22.54",
         }, {
             "name": "备选公交", "distance": "3000", "duration": "900",
@@ -83,6 +84,8 @@ class RouteProviderTests(unittest.IsolatedAsyncioTestCase):
         route = Success[RouteResult].model_validate(reply.json()).data.routes[0]
         self.assertEqual((route.distance_m, route.duration_s, route.cost_cny), (900, 390, 2.5))
         self.assertEqual([step.instruction for step in route.steps], ["步行换乘", "测试公交 101"])
+        self.assertEqual(route.steps[1].transit.departure_stop, "校园站")
+        self.assertEqual(route.steps[1].transit.arrival_stop, "公园站")
         self.assertEqual(len(route.geometry), 3)
         self.assertTrue(all(point.coordinate_system == "GCJ-02" for point in route.geometry))
         params = self.get.call_args.kwargs["params"]

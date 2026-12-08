@@ -9,10 +9,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import uvicorn
+import requests
 from playwright.sync_api import expect, sync_playwright
 
 from web_app import storage
 from web_app.main import app
+from tests.test_route_provider import TRANSIT, WALK
 
 
 def amap_nearby_fixture(url, *, params, timeout):
@@ -186,6 +188,107 @@ def verify_trip_flow(url):
         browser.close()
 
 
+def amap_fixture(url, *, params, timeout, **kwargs):
+    if url.endswith("/v3/place/around"):
+        return amap_nearby_fixture(url, params=params, timeout=timeout)
+    origin = params["origin"].split(",")[0]
+    destination = params["destination"].split(",")[0]
+    if origin == "113.950000":
+        return Mock(status_code=429, headers={"Retry-After": "17"})
+    if destination == "113.970000":
+        raise requests.Timeout("browser fixture")
+    if destination == "113.960000":
+        return Mock(status_code=200, json=Mock(return_value={"status": "1", "route": {"paths": []}}))
+    if url.endswith("/v3/direction/walking"):
+        return Mock(status_code=200, json=Mock(return_value=WALK))
+    assert url.endswith("/v3/direction/transit/integrated")
+    return Mock(status_code=200, json=Mock(return_value=TRANSIT))
+
+
+def verify_routes(url):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page(viewport={"width": 1200, "height": 800})
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        places = {"深圳大学": 113.93, "公园": 113.94, "途经咖啡店": 113.95, "无路线地点": 113.96, "超时地点": 113.97}
+
+        def search(route):
+            name = route.request.post_data_json["keyword"]
+            place = {"name": name, "address": "深圳", "coordinate_system": "GCJ-02",
+                     "longitude": places[name], "latitude": 22.53}
+            route.fulfill(json={"success": True, "data": {"exact_match": [place], "fuzzy_match": []}})
+
+        page.route("**/api/location", search)
+        page.goto(url)
+        page.get_by_role("link", name="路线规划").click()
+        stops = page.locator(".route-stop")
+
+        def select(index, name):
+            row = stops.nth(index)
+            row.locator("[data-keyword]").fill(name)
+            row.locator("[data-search]").click()
+            row.locator(".candidate").get_by_text(name).click()
+
+        select(0, "深圳大学")
+        select(1, "公园")
+        page.click("#findRoutes")
+        query = page.locator("#routeResults")
+        expect(query).to_contain_text("1.1 公里")
+        query.get_by_text("查看步行步骤").click()
+        expect(query.get_by_text("向东步行")).to_be_visible()
+        stops.nth(0).locator("select").select_option("transit")
+        expect(query).to_be_empty()
+        page.click("#findRoutes")
+        query.get_by_text("查看乘车与换乘").click()
+        expect(query).to_contain_text("测试公交 101")
+        expect(query).to_contain_text("上车：校园站")
+        expect(query).to_contain_text("下车：公园站")
+
+        stops.nth(0).locator("select").select_option("walking")
+        for name, message in (("无路线地点", "没有查到可用路线"), ("超时地点", "路线查询超时")):
+            select(1, name)
+            page.click("#findRoutes")
+            expect(query).to_contain_text(message)
+        select(1, "公园")
+        page.click("#addRouteStop")
+        select(1, "途经咖啡店")
+        stops.nth(1).locator("select").select_option("transit")
+        page.click("#findRoutes")
+        expect(query.locator(".route-leg")).to_have_count(2)
+        expect(query.locator(".route-leg").first).to_contain_text("深圳大学 → 途经咖啡店")
+        expect(query.locator(".route-leg").last).to_contain_text("17 秒")
+
+        credentials = {"username": "路线浏览器测试", "password": "browser-test-password"}
+        assert page.request.post(url + "/api/auth/register", data=credentials).ok
+        page.click("#previewRoutes")
+        expect(page.locator("#auth")).to_be_visible()
+        page.fill("#username", credentials["username"])
+        page.fill("#password", credentials["password"])
+        page.click("#authSubmit")
+        expect(page.locator("#accountName")).to_have_text(credentials["username"])
+        page.click("#previewRoutes")
+        expect(page.locator("#routePreview")).to_be_visible()
+        expect(page.locator("#routePreviewResults .route-leg")).to_have_count(2)
+        expect(page.locator("#routePreviewResults")).to_contain_text("查询次数受限")
+        assert page.request.get(url + "/api/v3/trips").json()["data"]["items"] == []
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+            expect(page.locator("#confirmRoutes")).to_be_visible()
+        page.click("#confirmRoutes")
+        expect(page.locator("#routeStatus")).to_contain_text("行程已保存")
+        page.reload()
+        saved = page.locator("#savedTripList")
+        saved.get_by_text("深圳大学 → 公园").click()
+        expect(saved).to_contain_text("途经咖啡店 → 公园")
+        expect(saved).to_contain_text("查询次数受限")
+        assert len(page.request.get(url + "/api/v3/trips").json()["data"]["items"]) == 1
+        assert not errors, errors
+        browser.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -195,7 +298,7 @@ def main():
         with (
             patch.object(storage, "DB_PATH", Path(directory) / "browser.sqlite"),
             patch.dict(os.environ, {"AMAP_KEY": "browser-fixture-only"}),
-            patch("module3_places_mcp.requests.get", side_effect=amap_nearby_fixture),
+            patch("requests.get", side_effect=amap_fixture),
         ):
             thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
             thread.start()
@@ -206,10 +309,11 @@ def main():
                         raise RuntimeError("Browser test server did not start")
                     time.sleep(0.05)
                 verify_trip_flow(f"http://127.0.0.1:{port}")
+                verify_routes(f"http://127.0.0.1:{port}")
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
-    print("CampusGo browser trip flow passed at desktop, 320 px and 390 px.")
+    print("CampusGo browser account, weather, nearby and route flows passed at desktop, 320 px and 390 px.")
 
 
 if __name__ == "__main__":

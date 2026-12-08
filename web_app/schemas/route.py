@@ -21,10 +21,17 @@ class RouteQuery(BaseModel):
         return value
 
 
+class TransitStep(BaseModel):
+    line_type: NonBlank | None = None
+    departure_stop: NonBlank | None = None
+    arrival_stop: NonBlank | None = None
+
+
 class RouteStep(BaseModel):
     instruction: NonBlank
     distance_m: FiniteFloat = Field(ge=0)
     duration_s: int = Field(ge=0)
+    transit: TransitStep | None = None
 
 
 class RouteOption(BaseModel):

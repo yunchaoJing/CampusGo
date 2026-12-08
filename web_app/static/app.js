@@ -1,6 +1,7 @@
 import { summarizeWeather } from './weather-summary.mjs?v=2.1';
-import { campusApi } from './api-client.mjs?v=2.4';
+import { campusApi } from './api-client.mjs?v=3.2.2';
 import { setNearbyCenter } from './nearby-search.mjs?v=2.4';
+import { setupRoutePlanner } from './route-planner.mjs?v=3.2.2';
 
 const $ = id => document.getElementById(id);
 let selected = null;
@@ -26,6 +27,8 @@ function hourLabel(hour) {
 }
 
 $('date').value = shenzhenDate();
+$('routeDate').value = $('date').value;
+const routes = setupRoutePlanner({ api: campusApi, openAuth });
 for (const [id, hour] of [['start', 8], ['end', 20]]) {
   for (let i = 0; i < 24; i++) $(id).add(new Option(hourLabel(i), i));
   $(id).value = hour;
@@ -209,6 +212,7 @@ function setAccount(name) {
     $('plansFeedback').textContent = '';
   }
   username = name;
+  routes.setAccount(name);
   $('accountName').textContent = name || '游客';
   $('login').hidden = Boolean(name);
   $('logout').hidden = !name;

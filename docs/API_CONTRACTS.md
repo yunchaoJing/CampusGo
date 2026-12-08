@@ -59,6 +59,8 @@
 
 `data.mode` 对应出行方式，`routes` 是至少一个方案。每个方案含 `distance_m`（数值）、`duration_s`（整数）、`steps`（包含 `instruction` 字符串及各步骤距离、耗时）、`geometry`（至少两个坐标点，按行进顺序）和 `coordinate_system`。几何点与方案坐标系必须一致。
 
+上游提供站点信息时，乘车步骤的可空 `transit` 对象包含 `line_type`、`departure_stop` 和 `arrival_stop`。每个字段随上游数据可为空。
+
 步行使用高德首选方案。公交按上游顺序选取首条分段受支持且轨迹、步骤和指标完整的方案，距离为公交或地铁与换乘步行的实际距离之和，`cost_cny` 为可空的人民币票价。没有候选时返回 404 `NO_ROUTE`，候选均不可用时返回 502 `INVALID_PROVIDER_RESPONSE`。缺 Key 返回 503 `MISSING_AMAP_KEY`，超时返回 504 `AMAP_TIMEOUT`，HTTP 或业务限流返回 429 `RATE_LIMITED`。 [高德路径规划文档](https://lbs.amap.com/api/webservice/guide/api/direction)
 
 V3 行程可为每站设置 `outbound_mode`，用于从该站到下一站。未指定时，只有 `preferences.allowed_modes` 恰好有一项才使用该方式。每段记录 `requested_mode` 和 `route_status`。查不到路线的路段保留起终点与失败码 `route_error_code`，仍可确认保存整份计划。

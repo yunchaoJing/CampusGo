@@ -1,7 +1,7 @@
-async function request(path, body, method = body === undefined ? 'GET' : 'POST') {
+async function request(path, body, method = body === undefined ? 'GET' : 'POST', headers = {}) {
   const options = { method };
   if (body !== undefined) {
-    options.headers = { 'Content-Type': 'application/json' };
+    options.headers = { 'Content-Type': 'application/json', ...headers };
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
@@ -22,6 +22,12 @@ export const campusApi = {
   searchLocation: body => request('/api/location', body),
   getForecast: body => request('/api/weather/forecast', body),
   getRoute: body => request('/api/routes', body),
+  previewTrip: (body, key) => request('/api/v3/trips', body, 'POST', { 'Idempotency-Key': key }),
+  confirmTrip: (id, body, key) => request(
+    '/api/v3/plan-proposals/' + encodeURIComponent(id) + '/confirm', body, 'POST', { 'Idempotency-Key': key }
+  ),
+  listTrips: cursor => request('/api/v3/trips' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '')),
+  getTrip: id => request('/api/v3/trips/' + encodeURIComponent(id)),
   searchPlaces: body => request('/api/nearby', body),
   recommendOuting: body => request('/api/recommendations', body),
   processUserRequest: body => request('/api/agent', body),
