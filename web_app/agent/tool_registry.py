@@ -109,8 +109,8 @@ def build_tool_registry() -> ToolRegistry:
             SearchPlacesArgs, NearbyResult, "amap",
         ),
         ToolDefinition(
-            "route_planning", "查询两个已确认地点之间指定交通方式的路线。", "route", "get_route",
-            RoutePlanningArgs, RouteResult, "route_provider",
+            "route_planning", "查询两个已确认地点之间的步行或公交路线。", "route", "get_route",
+            RoutePlanningArgs, RouteResult, "amap",
         ),
         ToolDefinition(
             "assess_risk", "根据可信天气或路线证据评估活动风险。", "recommendation", "recommend_outing",

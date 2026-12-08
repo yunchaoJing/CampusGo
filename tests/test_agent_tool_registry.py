@@ -50,7 +50,7 @@ class AgentToolRegistryTests(unittest.TestCase):
         tool_names = ("search_location", "get_weather", "search_places", "route_planning", "assess_risk")
         tools = self.registry.list_tools()
         self.assertEqual(tuple(tool["name"] for tool in tools), tool_names)
-        self.assertEqual([t["name"] for t in self.registry.list_tools(available_only=True)], list(tool_names[:3]))
+        self.assertEqual([t["name"] for t in self.registry.list_tools(available_only=True)], list(tool_names[:4]))
         for tool in tools:
             self.assertFalse(tool["parameters"]["additionalProperties"])
             self.assertEqual(tool["parameters"], self.registry.argument_schema(tool["name"]))
@@ -61,13 +61,12 @@ class AgentToolRegistryTests(unittest.TestCase):
             self.registry.register(self.registry.get("get_weather"))
 
     def test_unavailable_route_and_risk_and_dynamic_key(self):
-        for name in ("route_planning", "assess_risk"):
-            result = self.executor.execute(name, {})
-            self.assertEqual((result["status"], result["source"]), ("unavailable", "agent_tool_registry"))
-            self.assertEqual(result["error"]["code"], "PROVIDER_NOT_CONFIGURED")
-            self.assertIsNone(result["data"])
+        result = self.executor.execute("assess_risk", {})
+        self.assertEqual((result["status"], result["source"]), ("unavailable", "agent_tool_registry"))
+        self.assertEqual(result["error"]["code"], "PROVIDER_NOT_CONFIGURED")
+        self.assertIsNone(result["data"])
         self.environment["AMAP_KEY"] = ""
-        for name in ("search_location", "search_places"):
+        for name in ("search_location", "search_places", "route_planning"):
             self.assertFalse(self.registry.is_available(name))
             self.assertEqual(self.executor.execute(name, {})["status"], "unavailable")
         self.assertTrue(self.registry.is_available("get_weather"))

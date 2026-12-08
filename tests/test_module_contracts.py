@@ -82,11 +82,14 @@ class ModuleApiTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"AMAP_KEY": " "}):
             response = await self.client.get("/api/capabilities")
             self.assertEqual(response.json(), {
-                "location": "unavailable", "weather": "ready", "route": "not_implemented",
+                "location": "unavailable", "weather": "ready", "route": "unavailable",
                 "nearby": "unavailable", "recommendation": "not_implemented",
                 "agent": "not_implemented",
             })
-            for module in ("route", "recommendation", "agent"):
+            route = await self.client.post("/api/routes", json=ROUTES["route"][2])
+            self.assertEqual(route.status_code, 503)
+            self.assertEqual(Failure.model_validate(route.json()).error.code, "MISSING_AMAP_KEY")
+            for module in ("recommendation", "agent"):
                 path, _, body = ROUTES[module]
                 response = await self.client.post(path, json=body)
                 self.assertEqual(response.status_code, 501)
@@ -97,6 +100,7 @@ class ModuleApiTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"AMAP_KEY": "unit-test-config"}):
             response = await self.client.get("/api/capabilities")
             self.assertEqual(response.json()["location"], "ready")
+            self.assertEqual(response.json()["route"], "ready")
 
     async def test_registered_provider_controls_capability_and_source(self):
         path, _, body = ROUTES["route"]

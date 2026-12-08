@@ -28,6 +28,21 @@ h2 { margin: 0 0 8px; font-size: 1.35rem; }
 .nearby-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
 .nearby-shortcuts button { font-size: .85rem; min-height: 36px; }
 .nearby-distance { color: var(--muted); font-size: .88rem; }
+.route-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.route-stop { padding-block: 10px; border-bottom: 1px solid var(--border); }
+.route-stop-controls { display: grid; grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.route-stop p { margin-block: 6px 0; overflow-wrap: anywhere; }
+.route-stop .candidates:not(:empty) { margin-block-start: 8px; }
+.route-date { max-width: 15rem; margin-block: 12px; }
+.route-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.route-leg { min-width: 0; padding: 12px; margin-block: 8px; background: #f5f8f4; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.route-leg h4, .route-leg p { margin: 0 0 4px; }
+.route-metrics { font-weight: 700; }
+.route-gap { color: #805018; }
+.route-steps { padding-inline-start: 24px; }
+.route-steps li + li { margin-block-start: 8px; }
+.route-leg summary { cursor: pointer; color: var(--green); }
+.saved-trips { margin-block-start: 16px; border-top: 1px solid var(--border); }
 .query { grid-template-columns: minmax(0, 1fr) minmax(95px, 150px) auto auto; }
 .controls { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
 label { display: grid; gap: 5px; font-size: .9rem; font-weight: 600; }
@@ -88,4 +103,5 @@ dialog label { margin-block: 12px; }
 @media (max-width: 450px) {
   nav { order: 3; width: 100%; }
   .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .route-stop-controls { grid-template-columns: minmax(0, 1fr) auto; }
 }

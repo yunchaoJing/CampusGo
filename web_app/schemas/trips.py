@@ -67,6 +67,7 @@ class StopInput(Model):
     stay_duration_s: int | None = Field(default=None, ge=0, le=604800, strict=True)
     time_constraint: TimeConstraint | None = None
     notes: Text | None = None
+    outbound_mode: TravelMode | None = None
 
     @model_validator(mode="after")
     def check_times(self) -> Self:
@@ -93,8 +94,10 @@ class TripLeg(Model):
     from_stop_id: UUID
     to_stop_id: UUID
     route_status: RouteStatus
+    requested_mode: TravelMode | None = None
     transport_mode: TravelMode | None = None
     route: RouteOption | None = None
+    route_error_code: str | None = None
     notes: Text | None = None
 
     @model_validator(mode="after")
@@ -104,6 +107,8 @@ class TripLeg(Model):
                 raise ValueError("可用路段必须包含路线和交通方式")
         elif self.route is not None or self.transport_mode is not None:
             raise ValueError("暂缺路线不能附带路线或交通方式")
+        if self.route_error_code is not None and self.route_status != "unavailable":
+            raise ValueError("仅不可用路段可附带路线错误码")
         return self
 
 
@@ -159,6 +164,9 @@ class TripSnapshot(TripFields):
 
     @model_validator(mode="after")
     def check_itinerary(self) -> Self:
+        modes = self.preferences.allowed_modes
+        if modes and any(stop.outbound_mode is not None and stop.outbound_mode not in modes for stop in self.stops[:-1]):
+            raise ValueError("路段交通方式不在行程偏好允许范围内")
         ids = [stop.id for stop in self.stops]
         if len(set(ids)) != len(ids) or any(i != stop.sequence for i, stop in enumerate(self.stops, 1)):
             raise ValueError("站点 ID 和顺序必须唯一")
