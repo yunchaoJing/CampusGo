@@ -1,11 +1,11 @@
 """直接打真实高德接口验证。用法：
     python test_route.py                # 步行 + 公交 + 异常用例
-    python test_route.py --city 上海      # 显式传城市，公交更稳
+    python test_route.py --city 深圳      # 公交必填起点城市
 """
 import argparse, json, sys
 from route_planner import RouteError, plan_route
 
-# 上海人民广场 -> 外滩（约1km，步行与公交都应有结果）
+# 示例坐标位于深圳
 O_LAT, O_LON = 22.532742, 113.936696
 D_LAT, D_LON = 22.50409, 113.95311
 
@@ -25,7 +25,7 @@ def show(title, fn):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--city", default=None, help="公交起点城市，如 上海 或 021")
+    ap.add_argument("--city", default="深圳", help="公交起点城市，如 深圳 或 0755")
     ap.add_argument("--cityd", default=None, help="跨城公交终点城市")
     a = ap.parse_args()
 

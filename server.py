@@ -3,7 +3,7 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from route_planner import SUPPORTED_MODES, RouteError, plan_route
+from route_planner import RouteError, plan_route
 
 mcp = FastMCP("CampusGo Route")
 
@@ -37,11 +37,11 @@ def get_route(
         )
     except RouteError as exc:
         return exc.to_dict()                     # 可预期错误→稳定字典
-    except Exception as exc:                     # 兜底，避免断连
+    except Exception:                            # 上游异常和请求信息不能进入 MCP 响应
         return {
             "success": False,
             "error_code": "INTERNAL_ERROR",
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": "路径规划结果暂时无法处理",
         }
 
 

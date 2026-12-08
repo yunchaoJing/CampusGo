@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict, Optional
-from urllib.parse import urlencode
 
 import requests
 
@@ -19,6 +18,8 @@ DEFAULT_TIMEOUT = 10
 
 # 路径规划"无路线"类 infocode（官方：20800~20803）。这是正常业务结果，不是上游故障。
 NO_ROUTE_INFOCODES = {"20800", "20801", "20802", "20803"}
+RATE_LIMIT_INFOCODES = {"10003", "10004", "10010", "10014", "10015", "10019", "10020", "10021", "10029",
+                       "10044", "10045", "40000", "40003"}
 
 
 class RouteError(Exception):
@@ -30,7 +31,10 @@ class RouteError(Exception):
         self.detail = detail
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"success": False, "error_code": self.code, "error": self.message}
+        result = {"success": False, "error_code": self.code, "error": self.message}
+        if self.detail is not None:
+            result["details"] = self.detail
+        return result
 
 
 def _get_api_key() -> str:
@@ -45,10 +49,12 @@ def _get_api_key() -> str:
 
 def _fmt_coord(value: Any, name: str) -> str:
     """校验并格式化单个坐标，返回保留6位小数的字符串。"""
+    if isinstance(value, bool):
+        raise RouteError("INVALID_COORDINATE", f"{name}不是合法数字")
     try:
         v = float(value)
-    except (TypeError, ValueError):
-        raise RouteError("INVALID_COORDINATE", f"{name}不是合法数字：{value!r}")
+    except (TypeError, ValueError, OverflowError):
+        raise RouteError("INVALID_COORDINATE", f"{name}不是合法数字") from None
     if v != v or v in (float("inf"), float("-inf")):   # NaN / Inf
         raise RouteError("INVALID_COORDINATE", f"{name}不是有限数：{value!r}")
     if "纬度" in name and not -90 <= v <= 90:
@@ -76,30 +82,34 @@ def _to_int(value: Any) -> Optional[int]:
 
 
 def _http_get_json(path: str, params: Dict[str, str], timeout: int) -> Dict[str, Any]:
-    url = f"{AMAP_BASE}{path}?{urlencode(params)}"
     try:
-        resp = requests.get(url, timeout=timeout)
-    except requests.Timeout as e:
-        raise RouteError("HTTP_TIMEOUT", f"请求高德接口超时（{timeout}s）", str(e))
-    except requests.ConnectionError as e:
-        raise RouteError("HTTP_CONNECTION_ERROR", "无法连接高德接口，请检查网络/DNS", str(e))
-    except requests.RequestException as e:
-        raise RouteError("HTTP_ERROR", f"HTTP请求失败：{e}", str(e))
+        resp = requests.get(f"{AMAP_BASE}{path}", params=params, timeout=timeout, allow_redirects=False)
+    except requests.Timeout:
+        raise RouteError("HTTP_TIMEOUT", f"请求高德接口超时（{timeout}s）") from None
+    except requests.ConnectionError:
+        raise RouteError("HTTP_CONNECTION_ERROR", "无法连接高德接口，请检查网络/DNS") from None
+    except requests.RequestException:
+        raise RouteError("HTTP_ERROR", "请求高德接口失败") from None
 
+    if resp.status_code == 429:
+        retry = resp.headers.get("Retry-After", "")
+        details = {"retry_after_seconds": int(retry)} if retry.isascii() and retry.isdecimal() and len(retry) <= 9 else None
+        raise RouteError("RATE_LIMITED", "高德路径规划已达调用限制", details)
     if resp.status_code != 200:
         raise RouteError(
             "HTTP_STATUS_ERROR",
             f"高德接口返回HTTP {resp.status_code}",
-            resp.text[:500],
         )
     try:
-        return resp.json()
-    except ValueError as e:
+        data = resp.json()
+    except ValueError:
         raise RouteError(
             "JSON_PARSE_ERROR",
             "高德返回内容不是合法JSON（可能被代理/网关拦截或返回了HTML）",
-            resp.text[:500],
-        )
+        ) from None
+    if not isinstance(data, dict) or str(data.get("status")) not in {"0", "1"}:
+        raise RouteError("INVALID_PROVIDER_RESPONSE", "高德返回的路径规划响应格式异常")
+    return data
 
 
 def _check_business_status(data: Dict[str, Any]) -> None:
@@ -108,17 +118,12 @@ def _check_business_status(data: Dict[str, Any]) -> None:
     if status == "1":
         return
     infocode = str(data.get("infocode", ""))
-    info = data.get("info", "")
+    details = {"infocode": infocode} if len(infocode) == 5 and infocode.isascii() and infocode.isdecimal() else None
+    if infocode in RATE_LIMIT_INFOCODES:
+        raise RouteError("RATE_LIMITED", "高德路径规划已达调用限制", details)
     if infocode in NO_ROUTE_INFOCODES:
-        raise RouteError("NO_ROUTE", f"未规划出可用路线：{info}（infocode={infocode}）",
-                         {"infocode": infocode})
-    # 20001缺必填参数 / 20002协议非法 / 10001 key无效 等都归到这里
-    raise RouteError(
-        "AMAP_API_ERROR",
-        f"高德接口业务失败：{info}（infocode={infocode}）。"
-        f"常见原因：Key无效或未开通Web服务、公交未传city、路径拼写错误。",
-        {"infocode": infocode},
-    )
+        raise RouteError("NO_ROUTE", "未规划出可用路线", details)
+    raise RouteError("AMAP_API_ERROR", "高德路径规划返回业务错误", details)
 
 
 def _walk_steps(path: Dict[str, Any]) -> list:
@@ -179,8 +184,14 @@ def plan_route(
     if mode not in SUPPORTED_MODES:
         raise RouteError(
             "UNSUPPORTED_MODE",
-            f"不支持的出行方式 {mode!r}，当前仅支持：{', '.join(SUPPORTED_MODES)}",
+            f"当前仅支持：{', '.join(SUPPORTED_MODES)}",
         )
+    if mode == "transit" and (not isinstance(city, str) or not city.strip()):
+        raise RouteError("MISSING_CITY", "公交路径规划需要起点城市")
+    if cityd is not None and (not isinstance(cityd, str) or not cityd.strip()):
+        raise RouteError("INVALID_CITY", "终点城市必须是非空字符串")
+    if type(timeout) is not int or timeout <= 0:
+        raise RouteError("INVALID_TIMEOUT", "超时必须是正整数秒")
 
     origin = _build_location(origin_latitude, origin_longitude, "起点")
     destination = _build_location(destination_latitude, destination_longitude, "终点")
@@ -214,9 +225,9 @@ def plan_route(
     # ---------- 公交 ----------
     params = dict(base_params)
     if city:
-        params["city"] = city           # 高德公交必填，城市名或citycode
+        params["city"] = city.strip()   # 高德公交必填，城市名或citycode
     if cityd:
-        params["cityd"] = cityd         # 跨城公交必填
+        params["cityd"] = cityd.strip() # 跨城公交必填
     data = _http_get_json(TRANSIT_PATH, params, timeout)
     _check_business_status(data)
     transits = (data.get("route") or {}).get("transits") or []
@@ -240,12 +251,3 @@ def plan_route(
         "provider": "amap",
         "api_path": TRANSIT_PATH,
     }
-
-
-
-
-
-
-
-
-
