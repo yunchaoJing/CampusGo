@@ -80,7 +80,10 @@ class AmapRouteProvider:
         try:
             origin = _amap_coordinates(query.origin)
             destination = _amap_coordinates(query.destination)
-            result = plan_route(*origin, *destination, mode=query.mode, city=query.city)
+            result = plan_route(
+                *origin, *destination, mode=query.mode, city=query.city,
+                validate_transit=lambda candidate: _route_option(candidate, "transit"),
+            )
             return RouteResult(mode=query.mode, routes=[_route_option(result, query.mode)])
         except RouteError as exc:
             status, code, message = _ERROR_STATUS.get(exc.code, (502, "UPSTREAM_ERROR", "高德路线服务暂不可用"))

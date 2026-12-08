@@ -20,8 +20,8 @@ class _SecretLogFilter(logging.Filter):
 _secret_log_filter = _SecretLogFilter()
 
 
-def amap_secrets() -> tuple[str, ...]:
-    key = (os.getenv("AMAP_KEY") or "").strip()
+def amap_secrets(key: str | None = None) -> tuple[str, ...]:
+    key = ((os.getenv("AMAP_KEY") or "") if key is None else key).strip()
     return tuple(dict.fromkeys((key, quote(key, safe=""), quote_plus(key)))) if key else ()
 
 

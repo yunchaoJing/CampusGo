@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Callable
 from typing import Any, Dict, Optional
 
 import requests
+
+from web_app.services.provider_logging import amap_secrets, protect_http_logs
 
 AMAP_BASE = "https://restapi.amap.com"
 WALKING_PATH = "/v3/direction/walking"
@@ -93,7 +96,8 @@ def _fare(value: Any) -> Optional[float]:
 
 def _http_get_json(path: str, params: Dict[str, str], timeout: int) -> Dict[str, Any]:
     try:
-        resp = requests.get(f"{AMAP_BASE}{path}", params=params, timeout=timeout, allow_redirects=False)
+        with protect_http_logs(amap_secrets(params["key"])):
+            resp = requests.get(f"{AMAP_BASE}{path}", params=params, timeout=timeout, allow_redirects=False)
     except requests.Timeout:
         raise RouteError("HTTP_TIMEOUT", f"请求高德接口超时（{timeout}s）") from None
     except requests.ConnectionError:
@@ -193,6 +197,39 @@ def _transit_distance(segments: list) -> Optional[int]:
     return sum(distances) if distances and all(distance is not None for distance in distances) else None
 
 
+def _first_transit_result(transits, origin, destination, validate_transit):
+    for transit in transits:
+        try:
+            segments = _transit_segments(transit)
+            if not segments or any(
+                segment["unsupported_parts"] or not (segment["walking"] or segment["buslines"])
+                for segment in segments
+            ):
+                continue
+            result = {
+                "success": True,
+                "mode": "transit",
+                "origin": origin,
+                "destination": destination,
+                "distance_m": _transit_distance(segments),
+                "duration_s": _to_int(transit.get("duration")),
+                "cost_cny": _fare(transit.get("cost")),
+                "walking_distance_m": _to_int(transit.get("walking_distance")),
+                "segments": segments,
+                "step_count": len(segments),
+                "raw_route_count": len(transits),
+                "unit": {"distance": "meter", "duration": "second", "cost": "CNY"},
+                "provider": "amap",
+                "api_path": TRANSIT_PATH,
+            }
+            if validate_transit is not None:
+                validate_transit(result)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            continue
+        return result
+    raise RouteError("INVALID_PROVIDER_RESPONSE", "高德返回的公交候选均含不支持的路段或缺少有效数据")
+
+
 def plan_route(
     origin_latitude: float,
     origin_longitude: float,
@@ -202,11 +239,14 @@ def plan_route(
     city: Optional[str] = None,
     cityd: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
+    *,
+    validate_transit: Callable[[dict], object] | None = None,
 ) -> Dict[str, Any]:
     """查询步行或公共交通路线。
 
     返回统一字典：success / mode / origin / destination / distance_m / duration_s
     / steps(步行) 或 segments(公交) / 错误字段。距离单位米，耗时单位秒。
+    调用方可通过 validate_transit 验证公交候选的附加契约，校验失败时抛出 ValueError。
     """
     if mode not in SUPPORTED_MODES:
         raise RouteError(
@@ -258,24 +298,12 @@ def plan_route(
         params["cityd"] = cityd.strip() # 跨城公交必填
     data = _http_get_json(TRANSIT_PATH, params, timeout)
     _check_business_status(data)
-    transits = (data.get("route") or {}).get("transits") or []
-    if not transits:
+    route = data.get("route")
+    if route is not None and not isinstance(route, dict):
+        raise RouteError("INVALID_PROVIDER_RESPONSE", "高德公交响应 route 字段格式异常")
+    transits = (route or {}).get("transits")
+    if transits is None or transits == []:
         raise RouteError("NO_ROUTE", "公交接口status=1但未返回transits（建议传city）")
-    best = transits[0]
-    segments = _transit_segments(best)
-    return {
-        "success": True,
-        "mode": "transit",
-        "origin": origin,
-        "destination": destination,
-        "distance_m": _transit_distance(segments),
-        "duration_s": _to_int(best.get("duration")),
-        "cost_cny": _fare(best.get("cost")),
-        "walking_distance_m": _to_int(best.get("walking_distance")),
-        "segments": segments,
-        "step_count": len(segments),
-        "raw_route_count": len(transits),
-        "unit": {"distance": "meter", "duration": "second", "cost": "CNY"},
-        "provider": "amap",
-        "api_path": TRANSIT_PATH,
-    }
+    if not isinstance(transits, list):
+        raise RouteError("INVALID_PROVIDER_RESPONSE", "高德公交候选列表格式异常")
+    return _first_transit_result(transits, origin, destination, validate_transit)

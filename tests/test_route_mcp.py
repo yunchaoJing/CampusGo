@@ -58,6 +58,17 @@ class RouteMCPTests(unittest.TestCase):
         self.assertEqual(server.get_route(*POINTS, mode="driving")["error_code"], "UNSUPPORTED_MODE")
         self.http.assert_not_called()
 
+    def test_transit_mcp_skips_unsupported_candidates(self):
+        railway = {"duration": "100", "segments": [{"railway": {"id": "fixture"}}]}
+        bus = {"duration": "700", "segments": [{"bus": {"buslines": [{
+            "name": "测试公交", "distance": "900", "duration": "700",
+        }]}}]}
+        self.http.return_value = mock_response({"status": "1", "route": {"transits": [railway, bus]}})
+        result = server.get_route(*POINTS, mode="transit", city="深圳")
+        self.assertTrue(result["success"])
+        self.assertEqual((result["distance_m"], result["duration_s"], result["raw_route_count"]), (900, 700, 2))
+        self.http.assert_called_once()
+
     def test_quota_is_distinct_from_empty_result(self):
         self.http.return_value = mock_response({}, status=429, headers={"Retry-After": "17"})
         result = server.get_route(*POINTS)

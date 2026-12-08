@@ -1,9 +1,11 @@
 import asyncio
+import logging
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import quote_plus, urlencode
 
 import requests
 from httpx import ASGITransport, AsyncClient
@@ -85,6 +87,84 @@ class RouteProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(point.coordinate_system == "GCJ-02" for point in route.geometry))
         params = self.get.call_args.kwargs["params"]
         self.assertEqual((params["city"], params["extensions"], params["origin"]), ("深圳", "all", "113.930000,22.530000"))
+
+    async def test_transit_selects_first_supported_candidate_with_valid_geometry(self):
+        valid = TRANSIT["route"]["transits"][0]
+        rail = {**valid, "segments": [{"railway": {"name": "测试铁路"}}]}
+        no_geometry = {**valid, "segments": [{"bus": {"buslines": [{
+            "name": "缺少轨迹", "distance": "900", "duration": "390",
+        }]}}]}
+        next_valid = {**valid, "cost": "5.00"}
+        cases = (
+            ("unsupported first", [rail, valid], 200, 2.5),
+            ("incomplete first", [no_geometry, valid], 200, 2.5),
+            ("invalid candidates", [rail, no_geometry, None], 502, "INVALID_PROVIDER_RESPONSE"),
+            ("valid first", [valid, next_valid], 200, 2.5),
+            ("empty list", [], 404, "NO_ROUTE"),
+            ("missing list", None, 404, "NO_ROUTE"),
+        )
+        for name, candidates, status, expected in cases:
+            with self.subTest(name=name):
+                self.get.reset_mock()
+                route = {} if candidates is None else {"transits": candidates}
+                self.get.return_value = response({"status": "1", "route": route})
+                reply = await self.query(mode="transit")
+                self.assertEqual(reply.status_code, status)
+                payload = reply.json()
+                if status == 200:
+                    self.assertEqual(payload["data"]["routes"][0]["cost_cny"], expected)
+                else:
+                    self.assertEqual(payload["error"]["code"], expected)
+                self.get.assert_called_once()
+
+    async def test_route_logging_and_exceptions_are_protected_across_entry_points(self):
+        secret = "route fixture/+secret"
+        self.environment["AMAP_KEY"] = secret
+        encoded = quote_plus(secret)
+        loggers = [logging.getLogger(name) for name in ("urllib3.connectionpool", "urllib3.util.retry")]
+
+        def upstream_timeout(url, *, params, **_):
+            request_url = f"{url}?{urlencode(params)}"
+            for logger in loggers:
+                logger.debug("sensitive request %s", request_url)
+            loggers[0].debug("mock route request")
+            raise requests.Timeout(f"fixture exception: {request_url}")
+
+        self.get.side_effect = upstream_timeout
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(storage, "DB_PATH", Path(directory) / "route-log.sqlite"))
+        storage.init_db()
+        init_trip_storage()
+        storage.register("route-owner", "route-test-password")
+        token = storage.login("route-owner", "route-test-password")
+        executor = ToolExecutor()
+        self.addCleanup(executor.close)
+        context = ToolContext(places={
+            "start": Coordinates.model_validate(ORIGIN), "end": Coordinates.model_validate(DEST),
+        })
+        with self.assertLogs(level="DEBUG") as logs:
+            web = await self.query()
+            trip = await self.client.post(
+                "/api/v3/trips",
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": "route-log"},
+                json={"title": "路线诊断", "stops": [
+                    {"name": "起点", "coordinates": ORIGIN, "outbound_mode": "walking"},
+                    {"name": "终点", "coordinates": DEST},
+                ]},
+            )
+            agent = await asyncio.to_thread(
+                executor.execute, "route_planning",
+                {"origin_ref": "start", "destination_ref": "end", "mode": "walking"}, context=context,
+            )
+        self.assertEqual((web.status_code, web.json()["error"]["code"]), (504, "AMAP_TIMEOUT"))
+        self.assertEqual(trip.status_code, 201)
+        leg = trip.json()["data"]["candidate"]["legs"][0]
+        self.assertEqual((leg["route_status"], leg["route_error_code"]), ("unavailable", "AMAP_TIMEOUT"))
+        self.assertEqual(agent["error"]["code"], "UPSTREAM_TIMEOUT")
+        self.assertEqual(logs.output.count("DEBUG:urllib3.connectionpool:mock route request"), 3)
+        captured = "\n".join([*logs.output, web.text, trip.text, repr(agent)])
+        for private in (secret, encoded, "fixture exception", "sensitive request", "key="):
+            self.assertNotIn(private, captured)
 
     async def test_driving_missing_key_and_invalid_input_stop_before_http(self):
         reply = await self.query(mode="driving")
